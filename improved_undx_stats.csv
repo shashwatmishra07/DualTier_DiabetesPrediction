@@ -1,0 +1,2 @@
+model,n_test,pos_rate,oof_roc_auc,holdout_roc_auc,holdout_pr_auc,brier,best_thresh,holdout_acc,holdout_f1,holdout_recall,holdout_precision,recall_at_015,tp,fp,fn,tn
+Tier1_Undx_Improved_CalBlend,2071,0.0444,0.9335,0.9569,0.7606,0.0193,0.3,0.9783,0.7205,0.6304,0.8406,0.7174,58,11,34,1968

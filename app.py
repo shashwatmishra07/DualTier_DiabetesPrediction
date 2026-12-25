@@ -12,9 +12,9 @@ st.set_page_config(
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-TIER1_GENERAL_PATH = BASE_DIR / "tier1_noninvasive_general.joblib"
-TIER1_UNDX_PATH = BASE_DIR / "tier1_noninvasive_undiagnosed.joblib"
-TIER2_LAB_PATH = BASE_DIR / "diabetes_model.joblib"
+TIER1_GENERAL_PATH = BASE_DIR / "improved_tier1_model.joblib"
+TIER1_UNDX_PATH = BASE_DIR / "improved_tier1_undx_model.joblib"
+TIER2_LAB_PATH = BASE_DIR / "improved_tier2_model.joblib"
 
 
 @st.cache_resource
@@ -60,13 +60,13 @@ screening_goal = st.sidebar.selectbox(
 st.sidebar.markdown("---")
 st.sidebar.subheader("📊 Model Benchmarks")
 if "Tier 1" in mode:
-    st.sidebar.metric("5-Fold CV ROC-AUC", "0.9190")
-    st.sidebar.metric("Screening Recall", "93.0%")
-    st.sidebar.caption("Uses 18 non-invasive anthropometric, vital & lifestyle features.")
+    st.sidebar.metric("OOF ROC-AUC", "0.9263")
+    st.sidebar.metric("Holdout PR-AUC", "0.8650")
+    st.sidebar.caption("Uses non-invasive anthropometric, vital & lifestyle features (thresh 0.43).")
 else:
-    st.sidebar.metric("5-Fold CV ROC-AUC", "0.9298")
-    st.sidebar.metric("Holdout PR-AUC", "0.8466")
-    st.sidebar.caption("Combines non-invasive vitals with Triglycerides & HDL cholesterol.")
+    st.sidebar.metric("OOF ROC-AUC", "0.9348")
+    st.sidebar.metric("Holdout PR-AUC", "0.8764")
+    st.sidebar.caption("Combines non-invasive vitals with lipid panel & missingness flags (thresh 0.42).")
 
 # 3. PATIENT INPUT FORM
 with st.form("patient_form"):
@@ -138,6 +138,9 @@ if submitted:
         "Other / Multi-Racial": 7,
     }
 
+    has_tg = 0 if np.isnan(triglycerides) else 1
+    has_hdl = 0 if np.isnan(hdl) else 1
+
     row = {
         "RIDAGEYR": age,
         "BMXBMI": bmi,
@@ -157,9 +160,12 @@ if submitted:
         "BPQ020": 1 if hypertension == "Yes" else 2,
         "PAQ605": 1 if vig_work == "Yes" else 2,
         "PAQ650": 1 if vig_rec == "Yes" else 2,
+        "SLD012": np.nan,
         "LBXTR": triglycerides,
         "LBDHDD": hdl,
         "tg_hdl_ratio": tg_hdl,
+        "has_tg": has_tg,
+        "has_hdl": has_hdl,
     }
 
     input_df = pd.DataFrame([row])
@@ -167,7 +173,7 @@ if submitted:
     # Select active model
     if "Tier 2" in mode:
         active_model = models.get("tier2_lab")
-        threshold = 0.40
+        threshold = 0.42
         model_label = "Tier 2 Lab-Assisted Model"
     elif "Undiagnosed" in screening_goal:
         active_model = models.get("tier1_undx")
@@ -175,15 +181,16 @@ if submitted:
         model_label = "Tier 1B Undiagnosed Calibrated Model"
     else:
         active_model = models.get("tier1_general")
-        threshold = 0.40
+        threshold = 0.43
         model_label = "Tier 1A Non-Invasive Screening Model"
 
     if active_model is None:
         st.error("Model file not found! Make sure your .joblib models are in the DiabetesPrediction folder.")
     else:
         # Align columns to exact features expected by the selected pipeline
-        expected_cols = list(active_model.feature_names_in_)
-        prob = float(active_model.predict_proba(input_df[expected_cols])[0, 1])
+        expected_cols = list(getattr(active_model, "feature_names_in_", input_df.columns))
+        aligned_df = input_df.reindex(columns=expected_cols)
+        prob = float(active_model.predict_proba(aligned_df)[0, 1])
 
         st.markdown("---")
         st.subheader(f"📋 Assessment Result ({model_label})")
@@ -213,9 +220,19 @@ if submitted:
 
         with r2:
             st.metric("Calculated BMI", f"{bmi:.1f} kg/m²")
-            st.metric("Waist-to-Height Ratio", f"{whtr:.2f}", delta="Elevated (>0.50)" if whtr >= 0.50 else "Normal (<0.50)", delta_color="inverse")
+            st.metric(
+                "Waist-to-Height Ratio",
+                f"{whtr:.2f}",
+                delta="Elevated (>0.50)" if whtr >= 0.50 else "Normal (<0.50)",
+                delta_color="inverse",
+            )
             if "Tier 2" in mode and not np.isnan(tg_hdl):
-                st.metric("TG / HDL Ratio", f"{tg_hdl:.2f}", delta="High (>3.0)" if tg_hdl > 3.0 else "Optimal", delta_color="inverse")
+                st.metric(
+                    "TG / HDL Ratio",
+                    f"{tg_hdl:.2f}",
+                    delta="High (>3.0)" if tg_hdl > 3.0 else "Optimal",
+                    delta_color="inverse",
+                )
 
         with r3:
             st.markdown("**Key Clinical Risk Drivers Identified:**")
@@ -239,14 +256,14 @@ if submitted:
             else:
                 st.markdown("• No major clinical red flags detected across entered metrics.")
 
-                st.info(
-            "**Clinical Next Step:** "
-            + (
-                "Recommend confirmatory **HbA1c** or **Fasting Plasma Glucose** lab test with a physician."
-                if prob >= threshold
-                else "Maintain regular physical activity, balanced nutrition, and routine annual checkups."
+            st.info(
+                "**Clinical Next Step:** "
+                + (
+                    "Recommend confirmatory **HbA1c** or **Fasting Plasma Glucose** lab test with a physician."
+                    if prob >= threshold
+                    else "Maintain regular physical activity, balanced nutrition, and routine annual checkups."
+                )
             )
-        )
         st.caption(
             "Disclaimer: This tool is an academic ML screening prototype trained on NHANES data and is not a medical diagnosis."
         )
